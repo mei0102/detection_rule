@@ -8,9 +8,9 @@
 |---|---:|---:|
 |Windows Event|46|31|
 |FW|10|8|
-|Proxy|20|9|
+|Proxy|21|10|
 |DNS|7|5|
-|**合計**|**83**|**48**|
+|**合計**|**84**|**49**|
 
 技法数はサブ技法IDを含む重複なしの件数。複数戦術への掲載は重複計上しません。ルール一覧は[README](README.md)を参照。
 
@@ -61,6 +61,7 @@
 |[T1571 Non-Standard Port](https://attack.mitre.org/techniques/T1571)|—|[FW-008](rules/fw/FW-008.md)|—|—|
 |[T1572 Protocol Tunneling](https://attack.mitre.org/techniques/T1572)|—|—|[PROXY-009](rules/proxy/PROXY-009.md)|—|
 |[T1590.002 DNS](https://attack.mitre.org/techniques/T1590/002)|—|—|—|[DNS-005](rules/dns/DNS-005.md)|
+|[T1593.003 Code Repositories](https://attack.mitre.org/techniques/T1593/003)|—|—|[PROXY-021](rules/proxy/PROXY-021.md)|—|
 |[T1595.003 Wordlist Scanning](https://attack.mitre.org/techniques/T1595/003)|—|—|[PROXY-016](rules/proxy/PROXY-016.md), [PROXY-020](rules/proxy/PROXY-020.md)|—|
 |[T1685 Disable or Modify Tools](https://attack.mitre.org/techniques/T1685)|[WIN-021](rules/windows/WIN-021.md), [WIN-031](rules/windows/WIN-031.md)|—|—|—|
 |[T1685.001 Disable or Modify Windows Event Log](https://attack.mitre.org/techniques/T1685/001)|[WIN-033](rules/windows/WIN-033.md)|—|—|—|
@@ -72,8 +73,8 @@
 |[TA0043 Reconnaissance](https://attack.mitre.org/tactics/TA0043)|[TA0042 Resource Development](https://attack.mitre.org/tactics/TA0042)|[TA0001 Initial Access](https://attack.mitre.org/tactics/TA0001)|[TA0002 Execution](https://attack.mitre.org/tactics/TA0002)|[TA0003 Persistence](https://attack.mitre.org/tactics/TA0003)|[TA0004 Privilege Escalation](https://attack.mitre.org/tactics/TA0004)|[TA0005 Stealth](https://attack.mitre.org/tactics/TA0005)|[TA0112 Defense Impairment](https://attack.mitre.org/tactics/TA0112)|
 |---|---|---|---|---|---|---|---|
 |[T1590.002 DNS](https://attack.mitre.org/techniques/T1590/002)<br>[DNS-005](rules/dns/DNS-005.md)|—|[T1190 Exploit Public-Facing Application](https://attack.mitre.org/techniques/T1190)<br>[FW-006](rules/fw/FW-006.md), [PROXY-017](rules/proxy/PROXY-017.md), [PROXY-018](rules/proxy/PROXY-018.md), [PROXY-019](rules/proxy/PROXY-019.md)|[T1053.005 Scheduled Task](https://attack.mitre.org/techniques/T1053/005)<br>[WIN-005](rules/windows/WIN-005.md)（関連）, [WIN-011](rules/windows/WIN-011.md)（関連）, [WIN-012](rules/windows/WIN-012.md)（関連）, [WIN-027](rules/windows/WIN-027.md)（関連）, [WIN-035](rules/windows/WIN-035.md)（関連）|[T1053.005 Scheduled Task](https://attack.mitre.org/techniques/T1053/005)<br>[WIN-005](rules/windows/WIN-005.md), [WIN-011](rules/windows/WIN-011.md), [WIN-012](rules/windows/WIN-012.md), [WIN-027](rules/windows/WIN-027.md), [WIN-035](rules/windows/WIN-035.md)|[T1053.005 Scheduled Task](https://attack.mitre.org/techniques/T1053/005)<br>[WIN-005](rules/windows/WIN-005.md)（関連）, [WIN-011](rules/windows/WIN-011.md)（関連）, [WIN-012](rules/windows/WIN-012.md)（関連）, [WIN-027](rules/windows/WIN-027.md)（関連）, [WIN-035](rules/windows/WIN-035.md)（関連）|[T1027.003 Steganography](https://attack.mitre.org/techniques/T1027/003)<br>[WIN-028](rules/windows/WIN-028.md)|[T1484.001 Group Policy Modification](https://attack.mitre.org/techniques/T1484/001)<br>[WIN-040](rules/windows/WIN-040.md)|
-|[T1595.003 Wordlist Scanning](https://attack.mitre.org/techniques/T1595/003)<br>[PROXY-016](rules/proxy/PROXY-016.md), [PROXY-020](rules/proxy/PROXY-020.md)| | |[T1059.001 PowerShell](https://attack.mitre.org/techniques/T1059/001)<br>[WIN-001](rules/windows/WIN-001.md), [WIN-018](rules/windows/WIN-018.md)|[T1098 Account Manipulation](https://attack.mitre.org/techniques/T1098)<br>[WIN-037](rules/windows/WIN-037.md), [WIN-042](rules/windows/WIN-042.md), [WIN-043](rules/windows/WIN-043.md)|[T1098 Account Manipulation](https://attack.mitre.org/techniques/T1098)<br>[WIN-037](rules/windows/WIN-037.md)（関連）, [WIN-042](rules/windows/WIN-042.md)（関連）, [WIN-043](rules/windows/WIN-043.md)（関連）|[T1197 BITS Jobs](https://attack.mitre.org/techniques/T1197)<br>[WIN-017](rules/windows/WIN-017.md)|[T1685 Disable or Modify Tools](https://attack.mitre.org/techniques/T1685)<br>[WIN-021](rules/windows/WIN-021.md), [WIN-031](rules/windows/WIN-031.md)|
-| | | |[T1059.005 Visual Basic](https://attack.mitre.org/techniques/T1059/005)<br>[WIN-029](rules/windows/WIN-029.md)|[T1098.007 Additional Local or Domain Groups](https://attack.mitre.org/techniques/T1098/007)<br>[WIN-004](rules/windows/WIN-004.md), [WIN-008](rules/windows/WIN-008.md), [WIN-009](rules/windows/WIN-009.md)|[T1098.007 Additional Local or Domain Groups](https://attack.mitre.org/techniques/T1098/007)<br>[WIN-004](rules/windows/WIN-004.md)（関連）, [WIN-008](rules/windows/WIN-008.md)（関連）, [WIN-009](rules/windows/WIN-009.md)（関連）|[T1218.005 Mshta](https://attack.mitre.org/techniques/T1218/005)<br>[WIN-016](rules/windows/WIN-016.md), [WIN-026](rules/windows/WIN-026.md)|[T1685.001 Disable or Modify Windows Event Log](https://attack.mitre.org/techniques/T1685/001)<br>[WIN-033](rules/windows/WIN-033.md)|
+|[T1593.003 Code Repositories](https://attack.mitre.org/techniques/T1593/003)<br>[PROXY-021](rules/proxy/PROXY-021.md)| | |[T1059.001 PowerShell](https://attack.mitre.org/techniques/T1059/001)<br>[WIN-001](rules/windows/WIN-001.md), [WIN-018](rules/windows/WIN-018.md)|[T1098 Account Manipulation](https://attack.mitre.org/techniques/T1098)<br>[WIN-037](rules/windows/WIN-037.md), [WIN-042](rules/windows/WIN-042.md), [WIN-043](rules/windows/WIN-043.md)|[T1098 Account Manipulation](https://attack.mitre.org/techniques/T1098)<br>[WIN-037](rules/windows/WIN-037.md)（関連）, [WIN-042](rules/windows/WIN-042.md)（関連）, [WIN-043](rules/windows/WIN-043.md)（関連）|[T1197 BITS Jobs](https://attack.mitre.org/techniques/T1197)<br>[WIN-017](rules/windows/WIN-017.md)|[T1685 Disable or Modify Tools](https://attack.mitre.org/techniques/T1685)<br>[WIN-021](rules/windows/WIN-021.md), [WIN-031](rules/windows/WIN-031.md)|
+|[T1595.003 Wordlist Scanning](https://attack.mitre.org/techniques/T1595/003)<br>[PROXY-016](rules/proxy/PROXY-016.md), [PROXY-020](rules/proxy/PROXY-020.md)| | |[T1059.005 Visual Basic](https://attack.mitre.org/techniques/T1059/005)<br>[WIN-029](rules/windows/WIN-029.md)|[T1098.007 Additional Local or Domain Groups](https://attack.mitre.org/techniques/T1098/007)<br>[WIN-004](rules/windows/WIN-004.md), [WIN-008](rules/windows/WIN-008.md), [WIN-009](rules/windows/WIN-009.md)|[T1098.007 Additional Local or Domain Groups](https://attack.mitre.org/techniques/T1098/007)<br>[WIN-004](rules/windows/WIN-004.md)（関連）, [WIN-008](rules/windows/WIN-008.md)（関連）, [WIN-009](rules/windows/WIN-009.md)（関連）|[T1218.005 Mshta](https://attack.mitre.org/techniques/T1218/005)<br>[WIN-016](rules/windows/WIN-016.md), [WIN-026](rules/windows/WIN-026.md)|[T1685.001 Disable or Modify Windows Event Log](https://attack.mitre.org/techniques/T1685/001)<br>[WIN-033](rules/windows/WIN-033.md)|
 | | | |[T1197 BITS Jobs](https://attack.mitre.org/techniques/T1197)<br>[WIN-017](rules/windows/WIN-017.md)（関連）|[T1197 BITS Jobs](https://attack.mitre.org/techniques/T1197)<br>[WIN-017](rules/windows/WIN-017.md)（関連）|[T1484.001 Group Policy Modification](https://attack.mitre.org/techniques/T1484/001)<br>[WIN-040](rules/windows/WIN-040.md)（関連）|[T1218.010 Regsvr32](https://attack.mitre.org/techniques/T1218/010)<br>[WIN-015](rules/windows/WIN-015.md)|[T1685.005 Clear Windows Event Logs](https://attack.mitre.org/techniques/T1685/005)<br>[WIN-002](rules/windows/WIN-002.md)|
 | | | | |[T1543.003 Windows Service](https://attack.mitre.org/techniques/T1543/003)<br>[WIN-010](rules/windows/WIN-010.md), [WIN-032](rules/windows/WIN-032.md)|[T1543.003 Windows Service](https://attack.mitre.org/techniques/T1543/003)<br>[WIN-010](rules/windows/WIN-010.md)（関連）, [WIN-032](rules/windows/WIN-032.md)（関連）| |[T1686 Disable or Modify System Firewall](https://attack.mitre.org/techniques/T1686)<br>[FW-007](rules/fw/FW-007.md), [WIN-020](rules/windows/WIN-020.md)|
 | | | | |[T1546.012 Image File Execution Options Injection](https://attack.mitre.org/techniques/T1546/012)<br>[WIN-041](rules/windows/WIN-041.md)（関連）|[T1546.012 Image File Execution Options Injection](https://attack.mitre.org/techniques/T1546/012)<br>[WIN-041](rules/windows/WIN-041.md)| | |
@@ -99,11 +100,11 @@
 
 ## 調査優先度の内訳
 
-技法数・ルール数は検知品質を保証しません。WIN-031はWIN-018の詳細化。WIN-032とWIN-010が同じサービス登録を捉えた場合も独立した侵害証拠として二重加点しません。P3は補助シグナルです。
+技法数・ルール数は検知品質を保証しません。WIN-031はWIN-018の詳細化。WIN-032とWIN-010が同じサービス登録を捉えた場合も独立した侵害証拠として二重加点しません。PROXY-020とPROXY-021が同じ取得活動を捉えた場合も二重加点しません。P3は補助シグナルです。
 
 |ログ|P1|P2|P3|
 |---|---:|---:|---:|
 |Windows Event|14|31|1|
 |FW|0|4|6|
-|Proxy|0|7|13|
+|Proxy|0|8|13|
 |DNS|0|2|5|
