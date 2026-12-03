@@ -6,11 +6,11 @@
 
 |対象ログ|ルール数|対応技法数|
 |---|---:|---:|
-|Windows Event|47|31|
+|Windows Event|48|32|
 |FW|10|8|
 |Proxy|21|10|
 |DNS|7|5|
-|**合計**|**85**|**49**|
+|**合計**|**86**|**50**|
 
 技法数はサブ技法IDを含む重複なしの件数。複数戦術への掲載は重複計上しません。ルール一覧は[README](README.md)を参照。
 
@@ -63,6 +63,7 @@
 |[T1590.002 DNS](https://attack.mitre.org/techniques/T1590/002)|—|—|—|[DNS-005](rules/dns/DNS-005.md)|
 |[T1593.003 Code Repositories](https://attack.mitre.org/techniques/T1593/003)|—|—|[PROXY-021](rules/proxy/PROXY-021.md)|—|
 |[T1595.003 Wordlist Scanning](https://attack.mitre.org/techniques/T1595/003)|—|—|[PROXY-016](rules/proxy/PROXY-016.md), [PROXY-020](rules/proxy/PROXY-020.md)|—|
+|[T1649 Steal or Forge Authentication Certificates](https://attack.mitre.org/techniques/T1649/)|[WIN-048](rules/windows/WIN-048.md)|—|—|—|
 |[T1685 Disable or Modify Tools](https://attack.mitre.org/techniques/T1685)|[WIN-021](rules/windows/WIN-021.md), [WIN-031](rules/windows/WIN-031.md)|—|—|—|
 |[T1685.001 Disable or Modify Windows Event Log](https://attack.mitre.org/techniques/T1685/001)|[WIN-033](rules/windows/WIN-033.md)|—|—|—|
 |[T1685.005 Clear Windows Event Logs](https://attack.mitre.org/techniques/T1685/005)|[WIN-002](rules/windows/WIN-002.md)|—|—|—|
@@ -93,6 +94,7 @@
 |[T1187 Forced Authentication](https://attack.mitre.org/techniques/T1187)<br>[FW-005](rules/fw/FW-005.md)| | | |[T1572 Protocol Tunneling](https://attack.mitre.org/techniques/T1572)<br>[PROXY-009](rules/proxy/PROXY-009.md)| | |
 |[T1558.003 Kerberoasting](https://attack.mitre.org/techniques/T1558/003)<br>[WIN-023](rules/windows/WIN-023.md)| | | | | | |
 |[T1558.004 AS-REP Roasting](https://attack.mitre.org/techniques/T1558/004)<br>[WIN-034](rules/windows/WIN-034.md)| | | | | | |
+|[T1649 Steal or Forge Authentication Certificates](https://attack.mitre.org/techniques/T1649/)<br>[WIN-048](rules/windows/WIN-048.md)| | | | | | |
 
 「関連」は公式の所属戦術。ルール単独で各戦術の目的達成を証明するものではありません。親技法は各ルールに記載。
 
@@ -104,7 +106,7 @@
 
 |ログ|P1|P2|P3|
 |---|---:|---:|---:|
-|Windows Event|14|32|1|
+|Windows Event|14|33|1|
 |FW|0|4|6|
 |Proxy|0|8|13|
 |DNS|0|2|5|
