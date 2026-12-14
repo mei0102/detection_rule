@@ -1,0 +1,779 @@
+# AI SOC最終案：既存業務の置き換えパターンを想定した設計（統合版）
+
+作成日: 2026-12-15
+
+本書は、ARTEXとDecepticonのハーネス／skill設計、GoogleのAgentic SOC、NRIセキュアのAgentic SOC／AgenticBlueを参考に、既存SOC業務をどこまでAIへ置き換え、どこに人間の承認と責任を残すかを整理した最終案である。
+
+実環境前提は次の通り。**SOARは置かない。**監視と相関はSplunk／Splunk ES、端末検知と封じ込めはMicrosoft Defender for Endpoint（MDE）、AIエージェント実行基盤はMicrosoft Foundry、決定論的処理はPython／Azure Functions、通知と承認はTeams／Outlook等のMicrosoft製品、正式報告書はWord／PDFを生成してBoxへ保管する。Splunkへの接続はMCP、製品ドキュメントやMITRE、Sigma、脅威インテル等は外部参照として扱う。脅威インテリジェンスの外部ツールとしてGoogle Threat Intelligence（GTI）、urlscan.io等を使う。ログ量と費用は、設計の後付けではなく前提条件として扱う。
+
+---
+
+## 0. 結論
+
+目指す形は、単一の「AIアナリスト」ではない。
+
+**Fat Skills / Thin Harness** を基本に、組織固有の手順と判断基準をskillとして厚くコード化し、ハーネスは薄く、しかし統制は強く保つ。
+
+構成は次の5層である。
+
+1. **データ・ツール層**  
+   Splunk ES（MCP接続）、MDE（AIR／API／Advanced Hunting KQL）、NDR、IdP、cloud、mail等のログソース、Python／Azure Functions、外部参照。SOARは置かず、薄いワークフロー接続はPower Automate／Azure Logic Appsで担う。
+
+2. **Skill層**  
+   製品知識、調査手順、判断基準、顧客固有ルール、報告様式をGit管理する。AIに「現場の勘どころ」を渡す中心。
+
+3. **エージェント層**  
+   Microsoft Foundry上で、Google型の3中核（Triage／Investigation、Detection Engineering、Threat Hunting）にData Quality、Reviewer、Reporterを加える。
+
+4. **ハーネス層**  
+   ARTEX型の調査グラフ・証拠台帳・カバレッジ台帳と、Decepticon型のmiddleware統制、fresh context、役割別権限を組み合わせる。
+
+5. **人間・統制層**  
+   人間は作業者からオーケストレーター／承認者へ移る。顧客通知、封じ込め、ルール本番投入、suppression、クローズ等の責任判断を保持する。
+
+置き換えの原則は、**低リスクで定型的な一次分析から全置換し、高影響な判断は半置換、説明責任と顧客判断は置換不可**とすることである。
+
+---
+
+---
+
+## 1. 参考モデルの特徴
+
+### 1.1 ARTEX：証拠とカバレッジをグラフで縛る
+
+ARTEXは、自律ペネトレーションテスト基盤である。Plannerがgoalをintentへ分解し、Workerがintentを実行し、結果を2つのグラフへ書き戻す。
+
+- Asset graph: 対象に何が存在するか
+- Exploration graph: 何を試し、何が分かり、なぜ次へ進んだか
+- Anchor: 探索と対象資産を結び、カバレッジを計算可能にする
+- Evidence: findingを実際のrequest／responseと結びつける
+- Brake: scope、承認、予算、noise governor、untrusted output境界、retester
+
+skillは10個と少なく、エージェント別割当と遅延ロード、skill読み込み時のMCPツール解放が特徴である。
+
+AI SOCへ移植すべき点は、エージェント数ではなく、**調査の進捗、証拠、未確認範囲を台帳で強制管理する**ことである。
+
+SOC版では次に置き換える。
+
+| ARTEX | AI SOC |
+|---|---|
+| Asset graph | 資産・ID・ログソースグラフ |
+| Exploration graph | 調査グラフ |
+| Intent | 調査タスク／仮説／確認項目 |
+| Fact | 観測事実 |
+| Finding | 判定／インシデント候補 |
+| Coverage ledger | 検知カバレッジ台帳 |
+| Traffic evidence | クエリ、結果スナップショット、ログ証拠 |
+| Retester | Reviewer／再現確認／negative control |
+
+### 1.2 Decepticon：専門職・知識・RoEを役割で縛る
+
+Decepticonは、レッドチーム専門エージェント群と、332個の `SKILL.md`、Skillogyによる知識グラフ検索、middleware slotによる統制を持つ。
+
+- kill chainとドメインで専門職を分ける
+- objectiveごとにfresh contextで起動する
+- OPPLANとRoEを統括が管理する
+- 安全系middlewareはプラグインでも簡単には外せない
+- skillは役割別path制限付きで検索・ロードする
+- sandboxネットワークと管理ネットワークを分ける
+
+AI SOCへ移植すべき点は、**役割別権限、fresh context、middleware統制、skill検索**である。ただし、SOCでは専門職を数十種類に増やすより、Google型の少数中核に絞る方が運用しやすい。
+
+### 1.3 Google Agentic SOC：3中核エージェント＋決定論的playbook
+
+GoogleのAgentic SOCは、Google Security Operationsの中でGeminiを使う複数エージェントモデルである。中核は次の3つである。
+
+- Triage and Investigation agent: アラートを調査し、脅威インテルでenrichmentし、説明付きverdictを出す
+- Detection Engineering agent: 脅威プロファイルを分析し、検知ルールを作成・テストしてカバレッジの穴を埋める
+- Threat Hunting agent: Mandiant、VirusTotal、Googleのインテルを使い、新しい攻撃パターンを能動的に探す
+
+重要なのは、証拠収集と推論は動的エージェント、封じ込めのような高影響アクションは決定論的playbookと組み合わせる点である。
+
+AI SOCへ移植すべき点は、**役割を3中核に絞ること**と、**AIの推論と決定論的実行を分けること**である。本環境ではSOARがないため、決定論的実行はMDE AIR／MDE API、Azure Functions、Power Automateが担う。
+
+### 1.4 NRIセキュア AgenticBlue：組織知をSkill化し、統制基盤で回す
+
+NRIセキュアのAgenticBlueは、NeoSOCの一次分析へAI統制基盤を導入した取り組みである。20年以上のSOC運用知見と、顧客ごとの手順・判断基準をAIへ組み込む。
+
+特徴は次の通り。
+
+- 組織知をSkillとしてコード化し、Gitで管理する
+- 一次分析をTriaging → Analyzing → Scoring → Reportingの4フェーズで連続実行する
+- オーケストレーター、実行役、レビュー役を分ける
+- 生成役と評価役を分け、自己採点の甘さを防ぐ
+- フェーズ順序と境界は確定的に固定し、各フェーズ内の推論には柔軟性を残す
+- MCPでSIEM等のデータアクセスを抽象化し、特定製品に閉じない
+- RBAC、代理キー、sandbox、許可制ツール、データマスキング、判断過程の記録・可視化で統制する
+- 人間は重要な局面で承認し、最終的には委任設計と監督へ移る
+
+CODE BLUE 2026の報告では、Fat Skills／Thin Harness、MCP接続、Skillによる判断知識注入、独立したinspector／reporter／evaluator、観測事実・評価・判断根拠・代替仮説・結論という分析構造が紹介されている。数値は公表者側の報告として扱い、自組織ではshadow運用で再測定すべきである。
+
+AI SOCへ移植すべき点は、**skillの中身こそが競争力であり、ハーネスは品質・セキュリティ・データガバナンス・説明可能性を担保する基盤だ**という考え方である。
+
+---
+
+---
+
+## 2. 最終アーキテクチャ
+
+```text
+MDE
+  端末検知、AIR自動調査・是正、端末隔離、コード実行制限、検疫、AVスキャン
+        | incidents / alerts / selected hunting results
+        v
+Splunk ES
+  ログ集約、相関、notable、RBA、資産・ID文脈、脅威インテル、検知カバレッジ
+        | MCP (splunk_ / es_ / saia_) + Python tools
+        v
+Microsoft Foundry Agent Service
+  Orchestrator
+  Triage/Investigation | Detection Engineering | Threat Hunting
+  Data Quality | Reviewer/Evaluator | Reporter
+        |
+        +--> Azure Functions / Python: 正規化、timeline、backtest、Word生成、PDF変換
+        +--> Teams / Outlook: 承認、通知（Power Automate Approvals）
+        +--> SharePoint / OneDrive: 下書き、テンプレート
+        +--> Box: 正式報告書（Word/PDF）、証拠一式、顧客別保管
+        +--> MDE API: 承認済み封じ込め、調査パッケージ収集、indicator登録
+
+横断基盤:
+- 調査グラフ / 証拠台帳 / カバレッジ台帳（ARTEX型）
+- Skill registry (Git, eval, version)
+- MCP / Python tools / 外部参照
+- RBAC / tenant isolation / masking / audit / budget（Decepticon型middleware）
+- Human Approval Gate（G0〜G4）
+```
+
+SOARがない代わりに、ワークフローの薄い接続はPower AutomateまたはAzure Logic Appsで担う。ただし、調査判断そのものをフロー図へ埋め込まない。判断はFoundry上のエージェントとskill、実行はMDE AIR、MDE API、Azure Functions、Power Automateの決定論的アクションへ分ける。
+
+### 2.1 エージェント構成
+
+| エージェント | 役割 | 主な入力 | 主な出力 |
+|---|---|---|---|
+| Orchestrator | フェーズ進行、委任、予算、承認要求 | アラート、要求、ポリシー | 調査計画、タスク割当 |
+| Triage / Investigation | 一次分析、ログ探索、enrichment、判定案 | notable、アラート、entity | verdict案、証拠、未確認点 |
+| Detection Engineering | ルール作成、チューニング、backtest、カバレッジ評価 | 脅威、誤検知、coverage gap | ルール案、PR、評価結果 |
+| Threat Hunting | risk hunting、threat hunting、仮説検証 | インテル、risk entity、仮説 | hunt結果、新規検知候補 |
+| Data Quality | ログ欠損、parser異常、取り込み遅延、フィールド変更監視 | ログソース状態 | 死角レポート、修正要求 |
+| Reviewer / Evaluator | 反証、品質ゲート、代替仮説確認 | 調査結果、証拠 | 承認可否、差し戻し理由 |
+| Reporter | 顧客報告、チケット、引き継ぎ、要約 | 検証済み結果 | 報告書、通知文案 |
+
+専門職はこの7つで十分である。製品別、攻撃手法別の知識は、エージェントを増やすのではなくskillとして注入する。
+
+### 2.2 Skill構成
+
+skillは次の5種類に分ける。
+
+#### A. 製品・データソースskill
+
+- Splunk ES、SPL、CIM、datamodel、Risk Based Alerting、notable
+- MDE、Advanced Hunting KQL、Entra ID
+- NDR、FW、Proxy、DNS、mail、cloud（Splunkへ集約するログソースとして）
+- index、sourcetype、フィールド辞書、保持期間、クエリコスト、既知の欠損
+
+#### B. 調査手順skill
+
+- アラート種別ごとの確認順序
+- entity pivotの順序
+- 良性パターンの反証手順
+- どこまで掘れば判定できるか
+- 追加調査が必要になる条件
+
+#### C. 判断基準skill
+
+- severity、urgency、顧客通知要否
+- 誤検知と切る条件
+- 保留にする条件
+- エスカレーション条件
+- 封じ込めを提案する条件
+
+#### D. 顧客・環境固有skill
+
+- 資産重要度、許可された通信、業務時間、例外、suppression理由
+- 顧客ごとの通知先、文面、SLA、承認者
+- 既知の業務システムと正常系
+
+#### E. 報告・品質skill
+
+- 報告書様式、証拠の書き方、未確認範囲の明示
+- Reviewerの品質ゲート
+- 代替仮説の必須確認
+- 引き継ぎ様式
+
+skillはGitで管理し、変更にはレビューとevalを必須にする。skill本文には、境界、完了条件、反証手順、証拠形式、承認条件を必ず含める。
+
+### 2.3 ツール構成
+
+#### MCP
+
+Splunkは公式Splunk MCP Serverを第一候補とする。tool名前空間は、coreの `splunk_`、AI Assistantの `saia_`、Observabilityの `o11y_`、Enterprise Securityの `es_` に分かれる。
+
+MCPで許可する操作は、最初はread-onlyに限定する。
+
+- index、sourcetype、metadata、knowledge objectの参照
+- SPL実行。ただし時間範囲、結果件数、実行時間、workloadに上限を付ける
+- saved search実行
+- alert、notable、risk entityの参照
+- SPL生成、説明、最適化支援
+
+書き込み系toolは、役割と承認ゲートで分ける。ルール投入、suppression変更、notableクローズは、AIが直接実行せず、PRまたはチケット経由にする。
+
+MDE、IdP、cloud、mail、Boxも同様にMCPまたはAPIで抽象化する。製品ごとにエージェントを作るのではなく、toolとskillを差し替える。
+
+#### Pythonツール
+
+決定論的な処理はLLMに任せず、Pythonツール化する。
+
+- クエリ結果の正規化、重複排除、entity抽出
+- timeline生成
+- IOC形式検証、allowlist照合
+- ルール構文検証、backtest、性能測定
+- coverage計算
+- レポート用表、証拠スナップショット生成
+- 個人情報・機密情報のマスキング
+- コスト、実行時間、結果件数の制限
+
+#### 外部参照
+
+外部参照はプロンプトへ常駐させず、必要なときに引く。
+
+- MITRE ATT&CK、Sigma、Splunk CIM、製品ドキュメント
+- 脅威インテル、脆弱性情報、vendor advisory
+- Splunkbase等のアプリカタログ
+- 過去インシデント、runbook、顧客手順書
+
+外部参照には出典と取得日時を付け、判断根拠として使った場合は証拠台帳へ残す。
+
+### 2.4 調査グラフと証拠台帳
+
+ARTEX型の台帳をSOC向けに持つ。
+
+- Node: alert、entity、asset、identity、log source、query、observation、hypothesis、verdict、action、approval
+- Edge: observed、supports、contradicts、derived_from、escalated_to、approved_by
+- 証拠: クエリ文、実行時刻、対象期間、結果件数、代表レコード、スナップショット、外部参照
+- 未確認: 見ていないログ、保持期間外、権限不足、顧客確認待ち
+
+判定は、観測事実、評価、判断根拠、代替仮説、結論の順で構造化する。これにより、Reviewerと人間が後から検証できる。
+
+### 2.5 カバレッジ台帳
+
+検知カバレッジは、ルール本数では測らない。
+
+```text
+MITRE technique × 資産重要度 × ログソース健全性 × ルール有無 × backtest結果 × 誤検知率
+```
+
+各セルに、検知可能、部分的に可能、ログ不足、ルール不足、未評価、対象外のいずれかを付ける。Detection Engineering agentは、この台帳の穴を優先順位付けし、ルール案とbacktest結果をPRとして出す。
+
+---
+
+### 2.6 Splunk ESで必要なもの
+
+#### データ取り込み
+
+- Splunk Add-on for Microsoft Security: Defender incidents、MDE alertsの取り込み
+- 必要に応じたAdvanced Hunting結果の取り込み。ただし全raw telemetryを常時Splunkへ複製しない
+- FW、Proxy、DNS、NDR、IdP、mail、cloud、Windows Event Log等の必要ログ
+- index設計: notable、risk、summary、raw security、network、endpoint補助を分ける
+- 保持期間設計: indexごとにhot／warm／cold、検索可能期間、凍結条件を分ける
+- 取り込み遅延、欠損、parser異常を監視するData Qualityダッシュボード
+
+#### CIMとデータモデル
+
+- CIM mapping: `src`、`dest`、`user`、`action`、`signature`等の正規化
+- 主要datamodel: Authentication、Endpoint、Network Traffic、Web、Malware、Alerts、Risk、Change
+- datamodel acceleration: 対象、期間、更新頻度、容量、検索性能を管理する
+- MDE alertsはAlerts datamodel、必要なendpoint補助情報はEndpoint datamodelへ寄せる
+- CIM不整合は検知ルールより先に直す。CIMが崩れるとES contentが効かない
+
+#### 資産・ID・脅威インテル
+
+- Asset lookup: hostname、IP、所有部門、重要度、サーバ／端末区分、MDE device group
+- Identity lookup: user、所属、権限、重要アカウント、サービスアカウント
+- Asset／identity priorityによるurgency計算
+- Threat Intelligence Framework: IOC取り込み、照合、期限切れ管理
+- MITRE ATT&CK annotation: correlation search、risk rule、notableへ付与する
+
+#### 検知とnotable
+
+- Correlation search: スケジュール、検索期間、throttling、suppression、severityを管理する
+- Notable event: rule_name、urgency、security_domain、owner、status、dispositionを運用する
+- Incident Review相当のトリアージ画面と、AI調査結果へのリンク
+- ES Content Management: ルールの有効／無効、版、担当、最終レビュー日を管理する
+- ESCU等の既存contentは、環境に合うものだけ有効化し、誤検知と検索負荷を測る
+
+#### Risk Based Alerting
+
+- Risk rule: 低確度イベントへrisk scoreを付ける
+- Risk index: entity単位でrisk eventを蓄積する
+- Risk incident rule: 閾値、複数sourcetype、複数MITRE tactic等でrisk notableを生成する
+- Risk modifier: 資産重要度、ID権限、脅威インテル一致等で重み付けする
+- AI SOCでは、単発notableよりrisk notableを優先調査対象にする
+
+#### AI連携
+
+- Splunk MCP Server: `splunk_`、`es_`、`saia_` toolの許可範囲を分ける
+- MCP用roleとcapability: read-onlyを基本とし、書き込みは別roleにする
+- クエリguardrail: 実行時間、結果件数、検索期間、同時実行数、workload pool
+- saved search: 定型調査クエリをAIが再利用できる形で整備する
+- KV Store／lookup: 調査状態、承認状態、顧客例外、suppression理由の保持。ただし正式台帳は外部DBでもよい
+- Adaptive response action: SOAR前提にせず、webhook、email、script、risk生成など最小限に留める
+
+#### 運用品質
+
+- ルールごとの発火数、誤検知率、notable化率、クローズ理由を集計する
+- 検索負荷の大きいcorrelation searchを特定し、tstats化、期間短縮、summary化する
+- suppressionには理由、期限、承認者を必須にする
+- ルール変更はGit管理し、backtest結果と一緒にレビューする
+
+### 2.7 MDEによる封じ込め
+
+封じ込めは、AIが自由に端末操作する形にしない。第一段階は、MDEのAutomated Investigation and Response（AIR）に任せる。
+
+MDE側で使える主な是正・封じ込めは、端末隔離、ネットワークからのcontain、コード実行制限、stop and quarantine、AVスキャン、調査パッケージ収集、indicatorによるblock等である。自動実行するか承認待ちにするかは、device groupごとのautomation levelで決まる。
+
+推奨設定は次の通り。
+
+| 対象 | AIR設定 | 理由 |
+|---|---|---|
+| 一般端末 | Full remediation | 定型マルウェア是正を速く終わらせる |
+| 役員・重要ユーザ端末 | Semi | 影響確認を挟む |
+| 一般サーバ | Semi | 業務影響を避ける |
+| DC、基幹サーバ、OT接続端末 | Semi all / No automated response | 誤隔離の影響が大きい |
+| 検証端末 | Full | 自動化精度を測る |
+
+AIエージェントの役割は、MDE AIRの結果をSplunk ESの文脈と合わせ、影響範囲、横展開有無、顧客通知要否を判断することである。端末隔離をAI判断で追加実行する場合は、MDE APIを使うが、初期は人間承認を必須にする。事前承認済み条件が固まった範囲だけ、後段で自動化する。
+
+MDE API用アプリには、隔離、調査パッケージ収集、advanced hunting等の強い権限が集まる。証明書認証、所有者、権限棚卸し、実行監査を必須にする。
+
+### 2.8 Microsoft Foundryの使い方
+
+Microsoft Foundry Agent Serviceを、エージェントの実行・統制基盤として使う。
+
+- Prompt agent: Triage、Reporter等の宣言的エージェント
+- Hosted agent: Pythonで書いた調査オーケストレーション、Reviewer、Detection Engineering
+- Toolbox／MCP: Splunk MCP、MDE API、Box API、外部参照をtoolとして束ねる
+- Entra ID、RBAC、managed identity: エージェントとtoolの権限を分ける
+- VNet、private networking: Splunk、社内API、顧客データへの接続を閉じる
+- Observability、evaluation: tool実行、判定、差し戻し、コストを追跡する
+- Skill registry: skill本文はGitで管理し、Foundryへ版指定で注入する
+
+Foundryに寄せる理由は、モデル、エージェント、tool、ID、ネットワーク、評価をMicrosoft側で一元統制できるためである。SplunkとMDEはtoolとして接続し、判断知識はskillとして自組織に残す。
+
+### 2.9 通知と報告書
+
+通知は、速報と正式報告を分ける。
+
+#### 速報
+
+- Teams: SOC内部、承認依頼、重大アラート速報
+- Outlook: 顧客通知、関係者連絡
+- Adaptive Card／Power Automate Approvals: 承認、差し戻し、封じ込め可否
+
+#### 正式報告
+
+- Reporter agentが構造化JSONで報告内容を作る
+- Python／Azure FunctionsがWordテンプレートへ流し込み、`.docx`を生成する
+- WordをPDFへ変換する
+- Boxの顧客別・インシデント別フォルダへWordとPDFを保管する
+- Box metadataにincident ID、severity、verdict、承認者、版、hashを付ける
+- Teams／Outlookでは本文を長く送らず、要約とBoxリンクを送る
+
+外部送信前には人間承認を入れる。AIが作ったWord／PDFを、そのまま顧客へ自動送信しない。
+
+
+### 2.10 脅威インテリジェンスと外部ツール（GTI／urlscan等）
+
+Google Threat Intelligence（GTI）とurlscan.ioを外部ツールとして使う前提で、さらに良くできる点を整理する。
+
+#### 2.10.1 脅威インテリジェンスの役割分担
+
+| ツール／情報源 | 主な役割 | AI SOCでの使い方 |
+|---|---|---|
+| Google Threat Intelligence | Mandiant知見、VirusTotal、Google可視性を統合したIOC評価 | hash、domain、IP、URLのverdict、severity、関連IOC、MITRE、sandbox挙動のenrichment |
+| urlscan.io | URLのブラウザ実行、screenshot、接続先、関連インフラ | フィッシングURL判定、redirect chain、接続domain／IP／hash抽出、過去scan検索 |
+| Microsoft Defender Threat Intelligence | Microsoft側の脅威文脈 | MDE／Defender XDRと近い文脈で補完 |
+| CISA KEV | 実際に悪用されている脆弱性 | MDE TVMや資産脆弱性と突き合わせ、最優先対応を決める |
+| EPSS | 脆弱性が悪用される確率 | KEV未掲載CVEの優先順位付け |
+| GreyNoise等 | インターネット全体のスキャン／ノイズ判定 | FWや公開サーバへの通常スキャンを誤検知から外す |
+| Shodan／Censys等 | 外部公開資産、証明書、サービス情報 | 自組織の露出確認、攻撃者インフラの文脈 |
+| AbuseIPDB等 | IP評判の補助 | GTIの補助信号。単独判定には使わない |
+
+GTIは中核のIOC enrichment、urlscanはURL実地確認、KEV／EPSSは脆弱性優先順位、GreyNoise等はノイズ除去、と役割を分ける。外部ツールを増やすほど良いのではなく、判定に使う信号を独立させることが重要である。
+
+#### 2.10.2 外部送信の統制
+
+外部ツール利用で最も重要なのは、機密情報を外へ出さないことである。
+
+- まず既存レポート検索を優先し、新規scan／submitは必要な場合だけ行う
+- urlscanはpublic、unlisted、privateのvisibilityを明示し、顧客URL、token付きURL、社内URLはpublicへ出さない
+- GTI／VirusTotalへファイルやURLをsubmitする場合は、private scan可否と保持期間を確認する
+- hashだけ、domainだけ、IPだけなど、最小情報で問い合わせる
+- 顧客名、ユーザ名、社内hostname、メール本文を外部クエリへ含めない
+- 外部ツールの結果には、取得日時、出典、score、confidence、関連IOCを付けて証拠台帳へ残す
+
+#### 2.10.3 IOCライフサイクル
+
+脅威インテルは、取り込んで終わりにしない。
+
+```text
+IOC取得
+  -> 正規化、重複排除、allowlist照合
+  -> GTI／urlscan等でenrichment
+  -> Splunk ES Threat Intelligence Frameworkへ登録
+  -> 過去ログretro hunt
+  -> MDE custom indicator登録候補
+  -> 有効期限、decay、誤検知時の解除
+  -> 検知結果をskillとルールへ還元
+```
+
+IOCには、出典、初見、最終確認、confidence、severity、対象顧客、解除条件を持たせる。古いIOCを永久にblockし続けない。
+
+#### 2.10.4 さらに良くできる点
+
+##### 1. Enrichment cacheとコスト管理
+
+同じIOCを何度も外部APIへ問い合わせない。hash、domain、IP、URLごとにTTL付きcacheを持ち、API quota、token、Splunkクエリ回数を抑える。
+
+##### 2. 脆弱性と露出の統合
+
+MDE TVM、資産重要度、外部公開有無、CISA KEV、EPSSを結び、単なるアラート対応ではなく、悪用されやすい資産を先に潰す。SOCと脆弱性管理を同じ台帳で見る。
+
+##### 3. Identity riskの統合
+
+Entra ID Protection、Defender for Identity、MDE、Splunk Authentication datamodelを結び、端末、ユーザ、ログオン、権限を一つのentity timelineにする。端末隔離だけでは、アカウント侵害を取りこぼす。
+
+##### 4. Email起点の調査
+
+Defender for Office 365、メールヘッダ、添付hash、URL、urlscan結果、GTI評価を結ぶ。フィッシングは、受信者全体への横展開確認まで自動化する。
+
+##### 5. Detection validation
+
+ルールを作って終わりにせず、Atomic Red Team等の安全な検証、過去インシデント再生、backtestで、実際にnotable／risk eventが出るか確認する。coverage台帳は、ルール有無ではなく検証結果で更新する。
+
+##### 6. Analyst feedback loop
+
+人間がAI判定を修正したら、その理由をskill、suppression、allowlist、ルールへ還元する。修正理由を自由文で終わらせず、誤検知理由、良性パターン、追加確認項目として構造化する。
+
+##### 7. Golden datasetと回帰評価
+
+過去アラート、既知の良性パターン、既知の攻撃パターンを評価セットとして保持する。モデル、skill、ルール変更時に回帰評価し、品質低下を本番前に止める。
+
+##### 8. AIエージェント自体の防御
+
+ログ、メール、URL、外部ツール結果に含まれる指示文を命令として扱わない。tool権限、外部送信、MDE API、Box共有、顧客通知は、モデル判断ではなくハーネス側のポリシーで制限する。
+
+##### 9. 顧客別skill pack
+
+共通skillに加え、顧客ごとの資産、例外、通知先、判定基準をskill packとして分ける。顧客Aの例外が顧客Bへ漏れないよう、tenant isolationとskill適用範囲を明示する。
+
+##### 10. FinOpsダッシュボード
+
+Splunk ingest、datamodel acceleration、scheduled search、MCPクエリ、外部API quota、Foundry tokenを、アラート1件、顧客1社、ルール1本あたりで見る。費用対効果を、削減した人間時間と並べて評価する。
+
+#### 2.10.5 優先順位
+
+最初に入れるべき順序は次の通り。
+
+1. GTI enrichmentとurlscan検索。submitはprivate／unlistedを基本にする
+2. IOC cache、allowlist、TTL、証拠台帳
+3. Splunk ES Threat Intelligence Frameworkとretro hunt
+4. MDE custom indicator登録の承認フロー
+5. KEV／EPSSとMDE TVMの統合
+6. Identity／Email文脈の統合
+7. Detection validationとgolden dataset
+8. Analyst feedback loopとFinOpsダッシュボード
+
+これにより、AI SOCはアラート処理の自動化から、脅威インテル、脆弱性、ID、メール、検知品質までを循環させる運用基盤になる。
+---
+
+## 3. 既存業務の置き換えパターン
+
+置き換えは4区分で設計する。
+
+| 区分 | 意味 | 人間の関与 |
+|---|---|---|
+| 全置換 | AIが完結し、人間は抽出監査する | サンプルレビュー、例外対応 |
+| 半置換 | AIが調査・案作成し、人間が承認する | 承認、修正、最終判断 |
+| 支援 | 人間が主担当で、AIが補助する | 主担当 |
+| 置換不可 | 責任、顧客判断、法的・経営的判断 | 人間が責任を持つ |
+
+### 3.1 業務別マッピング
+
+| 既存業務 | 置き換え区分 | AIが担う範囲 | 人間が残す範囲 |
+|---|---|---|---|
+| アラート受付、重複排除、グルーピング | 全置換 | 相関、enrichment、優先順位付け | 例外確認 |
+| Tier 1トリアージ | 全置換から半置換 | 一次調査、verdict案、報告案 | 低信頼・高影響の承認 |
+| 定型ログ探索 | 全置換 | SPL／KQL生成、実行、要約 | クエリ範囲のポリシー設定 |
+| entity調査、timeline作成 | 全置換 | pivot、相関、時系列整理 | 解釈の最終確認 |
+| 顧客通知文案作成 | 半置換 | 下書き、証拠整理 | 送信承認、顧客説明 |
+| notableクローズ | 条件付き全置換 | 低リスク定型のクローズ案と実行 | 抽出監査、例外承認 |
+| Tier 2深掘り調査 | 半置換 | 仮説生成、追加探索、反証 | 調査方針、最終判定 |
+| インシデント指揮 | 支援 | 状況整理、次手候補、記録 | 指揮、顧客・経営判断 |
+| 端末マルウェア是正 | 条件付き全置換 | MDE AIRの結果確認、影響範囲整理 | device group別automation levelの設定、例外対応 |
+| 封じ込め（端末隔離等） | 半置換 | 影響範囲、候補、MDE API実行準備 | 実行承認。事前承認済み条件のみ自動 |
+| ルール作成 | 半置換 | Sigma／SPL／KQL案、backtest、PR | レビュー、本番投入承認 |
+| チューニング、suppression | 半置換 | 誤検知分析、変更案、影響評価 | 承認、例外期限管理 |
+| 検知カバレッジ評価 | 全置換から半置換 | 台帳更新、gap抽出、優先順位 | リスク受容判断 |
+| risk hunting | 半置換 | risk entity抽出、仮説検証 | hunt方針、深掘り判断 |
+| threat hunting | 半置換 | インテル起点の探索、結果整理 | 仮説採否、追加調査判断 |
+| ログ品質監視 | 全置換 | 欠損、遅延、parser異常検出 | 修正優先順位、顧客調整 |
+| 脅威インテル取り込み | 全置換から半置換 | 関連性判定、検知候補化 | 重要インテルの採否 |
+| 報告書作成 | 半置換 | 構造化JSON、証拠表、timeline、Word／PDF生成 | 最終確認、提出責任 |
+| 報告書保管、配布 | 全置換 | Box保管、metadata付与、Teams／Outlook要約通知 | 外部送信承認 |
+| shift引き継ぎ | 全置換 | 要約、未完了、注意点整理 | 確認 |
+| QAレビュー | 半置換 | Reviewerによる反証、品質ゲート | 最終品質責任 |
+| 新人教育、second opinion | 支援 | 判断理由説明、類似事例提示 | 指導、評価 |
+| 承認・通知ワークフロー作成 | 半置換 | Power Automate／Logic Appsの下書き、dry-run、テスト案 | 本番有効化承認 |
+| 顧客との合意、リスク受容 | 置換不可 | 材料整理 | 人間と顧客が決める |
+
+### 3.2 Tier別に見た置き換え
+
+#### Tier 1
+
+最も置き換えやすい。NRIのAgenticBlueも一次分析から実用化している。
+
+- 全置換候補: 受付、enrichment、定型調査、verdict案、報告案、低リスククローズ
+- 条件: Reviewer通過、証拠完備、信頼度しきい値、抽出監査、誤判定時の巻き戻し
+
+#### Tier 2
+
+半置換が中心になる。
+
+- AI: 仮説生成、広範囲探索、代替仮説の反証、影響範囲推定
+- 人間: 調査方針、顧客確認、封じ込め判断、最終判定
+
+#### Tier 3／Detection Engineering／Hunting
+
+支援から半置換へ進める。
+
+- AI: coverage gap抽出、ルール案、backtest、hunt実行、結果整理
+- 人間: 検知戦略、リスク受容、ルール本番投入、huntの意味付け
+
+---
+
+---
+
+## 4. 人間承認ゲート
+
+承認は「最後に見る」ではなく、影響度で分ける。
+
+| ゲート | 対象 | 方式 |
+|---|---|---|
+| G0 自動 | read-only enrichment、定型クエリ案、要約 | 自動実行、ログ記録 |
+| G1 事後監査 | 低リスク定型クローズ、引き継ぎ、台帳更新 | 自動実行、抽出レビュー |
+| G2 事前承認 | 顧客通知、notableクローズ例外、suppression、ルール投入 | 人間承認後に実行 |
+| G3 強い承認 | 封じ込め、アカウント無効化、端末隔離、外部連絡 | 責任者承認後にMDE API等で実行。MDE AIRの自動是正はdevice group設定で事前統制 |
+| G4 置換不可 | リスク受容、顧客合意、法的判断、公表判断 | 人間が決定 |
+
+事前承認済み自動対応は、条件、対象、影響、巻き戻し、通知先が固定されている場合だけ許可する（MDE AIRのautomation level、Power Automateの固定フロー等）。AIがその場で考えた封じ込めを直接実行させない。
+
+---
+
+---
+
+## 5. 統制と安全設計
+
+DecepticonのmiddlewareとNRIのAgenticBlue統制を、SOC向けに統合する。
+
+- RBAC: エージェント、skill、tool、顧客テナントごとに権限を分ける
+- 認証情報: 代理キーで一元管理し、モデルやskillへ直接渡さない
+- Sandbox: Pythonツールと外部参照取得を隔離実行する
+- 許可制tool: 実行可能なMCP tool、クエリ範囲、書き込み操作をallowlist化する
+- データ最小化: 必要なログ、期間、フィールドだけを渡す
+- マスキング: 個人情報、認証情報、顧客機密を検知して伏せる
+- クローズド環境: 顧客データを学習へ使わず、外部送信範囲を固定する
+- Prompt injection対策: ログ本文、メール、Web取得結果をuntrusted dataとして扱う
+- クエリ予算: 実行時間、結果件数、スキャン量、同時実行数を制限する
+- 監査: 推論要約、tool実行、skill版、モデル版、承認者を記録する
+- 版管理: skill、ルール、ワークフロー、プロンプトをGitで管理する
+- 巻き戻し: ルール、suppression、自動クローズ、自動対応を戻せるようにする
+- MDE API用アプリ: 証明書認証、所有者、権限棚卸し、実行監査を必須にする
+- Foundry統制: Entra ID、RBAC、managed identity、VNet、private networking、observability／evaluation
+
+特に、ログやメール本文は攻撃者が影響できる入力である。そこに含まれる指示文を、エージェントへの命令として扱ってはならない。
+
+---
+
+---
+
+## 6. 評価方法
+
+導入前にshadow運用で測る。AIの判定を本番へ反映せず、人間判定と比較する。
+
+### 6.1 品質指標
+
+- verdict一致率
+- 誤検知を正しく落とした割合
+- 見逃し候補をReviewerが拾えた割合
+- 証拠不足で差し戻された割合
+- 代替仮説を確認した割合
+- 顧客報告としてそのまま使える割合
+
+### 6.2 運用指標
+
+- MTTD、MTTR、一次分析時間
+- アラート1件あたりの人間作業時間
+- 自動クローズ率と、その抽出監査での誤り率
+- エスカレーション率
+- shift引き継ぎの欠落率
+
+### 6.3 検知指標
+
+- coverage台帳の改善率
+- ルールbacktestの検知率、誤検知率、クエリ性能
+- suppression追加後の見逃し有無
+- ログ欠損の検出時間
+- huntingで得た新規検知候補数と採用率
+
+### 6.4 コスト指標
+
+- アラート1件あたりのtoken、クエリコスト、実行時間
+- モデル変更時の品質低下
+- skill変更時の回帰
+- 人間承認待ち時間
+
+成功条件は、速さだけではない。**見逃しを増やさず、証拠品質を落とさず、人間作業を減らす**ことを同時に満たす必要がある。
+
+---
+
+### 6.5 ログ量と費用の設計
+
+費用は、Splunk取り込み量、保持期間、datamodel acceleration、scheduled search、MCPクエリ、Foundryのtoken使用量で決まる。AI SOC化で調査クエリが増えるため、ログ量と検索量の両方を設計する必要がある。
+
+#### 原則
+
+- MDEの全Advanced Hunting raw telemetryをSplunkへ常時複製しない
+- Splunkへ入れるのは、incidents、alerts、相関に必要な選定テーブル、集計結果を中心にする
+- 詳細な端末調査は、必要なときにMDE Advanced HuntingへKQLで問い合わせる
+- FW allow、DNS全件、Windows通常ログオン等の大容量低価値ログは、集計、サンプリング、保持短縮を検討する
+- 検知に必要なログは削らない。削る前にcoverage台帳で影響を確認する
+
+#### Splunk側の削減策
+
+- source側でログレベル、Event ID、監査ポリシーを見直す
+- Heavy Forwarder、Ingest Processor、Edge Processor、nullQueue等で不要イベントをindex前に落とす
+- summary index、metrics indexへ集計してから保持する
+- indexごとに保持期間を分け、長期保管はcold／frozenや外部保管へ寄せる
+- correlation searchはtstatsとdatamodelを優先し、生ログ全検索を減らす
+- scheduled searchの実行時刻を分散し、検索期間と頻度を必要最小限にする
+- MCPクエリには時間範囲、結果件数、実行時間の上限を付ける
+
+#### Foundry側の削減策
+
+- 一次分類、要約、定型判定は小型モデル、深掘りと反証は高性能モデルへ分ける
+- skillと外部参照は必要分だけロードする
+- クエリ結果はPythonで集計・圧縮してからモデルへ渡す
+- 同じentity、同じIOC、同じルールの調査結果をキャッシュする
+- アラート1件あたりのtoken、クエリ回数、実行時間を評価指標に入れる
+
+---
+
+## 7. 導入ロードマップ
+
+### Phase 0: Shadow
+
+- read-onlyでSplunk MCPへ接続する
+- Tier 1アラートをAIが並行分析する
+- 人間判定と比較し、skill不足と誤判定理由を集める
+- 本番クローズや顧客通知には使わない
+
+### Phase 1: Tier 1半置換
+
+- AIがverdict案と報告案を作る
+- 人間が承認して確定する
+- Reviewerを品質ゲートに入れる
+- 証拠台帳と調査グラフを運用する
+
+### Phase 2: 低リスク全置換
+
+- 定型、低影響、証拠完備、Reviewer通過のものだけ自動クローズする
+- 抽出監査と巻き戻しを用意する
+- 誤判定がしきい値を超えたら自動で半置換へ戻す
+
+### Phase 3: Detection Engineering半置換
+
+- coverage台帳を整備する
+- ルール案、backtest、チューニング案をPR化する
+- 人間レビュー後に本番投入する
+
+### Phase 4: Hunting半置換
+
+- risk huntingとthreat huntingを定期実行する
+- インテル起点、risk entity起点、coverage gap起点の3系統で回す
+- 結果を新規ルール候補へ還元する
+
+### Phase 5: 事前承認済み対応
+
+- 条件が固定された封じ込めだけ、MDE AIRのautomation levelや事前承認済みMDE API実行で自動化する
+- AIは条件判定と証拠提示までを担い、実行はMDE／Azure Functions／Power Automateの決定論的アクションが行う
+- 高影響操作はG3承認を残す
+
+---
+
+---
+
+## 8. 最終形の役割分担
+
+| 主体 | 役割 |
+|---|---|
+| AIエージェント | 調査、相関、仮説生成、反証、ルール案、hunt、報告案 |
+| Skill | 組織知、手順、判断基準、顧客固有条件 |
+| ハーネス | 権限、予算、証拠、品質ゲート、監査、承認 |
+| MDE | 端末検知、AIR自動調査・是正、承認済み封じ込めの実行 |
+| Splunk ES | ログ集約、相関、notable、RBA、カバレッジの母体 |
+| Microsoft Foundry | エージェント実行・統制基盤（モデル、tool、ID、ネットワーク、評価） |
+| Python／Azure Functions、Power Automate | 決定論的処理、Word／PDF生成、承認・通知の薄い接続 |
+| Box | 正式報告書と証拠一式の顧客別保管 |
+| 人間アナリスト | 委任設計、監督、例外判断、顧客説明、最終責任 |
+| Detection Engineer | 検知戦略、ルール品質、coverage改善 |
+| SOCマネージャ | 自律範囲の決定、リスク受容、評価指標の管理 |
+
+アナリストは、定型処理の作業者から、エージェント群を監督するオーケストレーターへ移る。ただし、説明責任までAIへ移すわけではない。
+
+---
+
+---
+
+## 9. 追加で決めるべき事項
+
+- Splunkのライセンス形態: ingest課金かworkload課金か
+- MDEからSplunkへ入れるデータ範囲: incidents／alertsのみか、選定Advanced Huntingテーブルまで入れるか
+- device groupごとのAIR automation level
+- Foundryのリージョン、VNet、モデル、データ保持、学習利用有無
+- Boxの顧客別フォルダ権限、外部共有可否、metadata項目
+- Wordテンプレート、PDF変換方式、承認フロー
+- Teams／Outlook通知先と、顧客通知の承認者
+
+
+---
+
+## 10. まとめ
+
+ARTEXからは、調査グラフ、証拠台帳、カバレッジ台帳を借りる。  
+Decepticonからは、役割別権限、fresh context、middleware統制、skill検索を借りる。  
+Googleからは、Triage／Investigation、Detection Engineering、Threat Huntingの3中核と、決定論的実行との分離を借りる。  
+NRIセキュアからは、組織知をSkillとしてコード化し、統制基盤で品質・セキュリティ・データガバナンス・説明可能性を担保する考え方を借りる。
+
+最終案は、**Fat Skills / Thin Harness / Strong Governance** である。
+
+既存業務の置き換えは、Tier 1の定型分析から全置換し、Tier 2、ルール作成、チューニング、huntingは半置換、顧客判断と説明責任は置換不可とする。これが、速度、品質、監査可能性を同時に満たす現実的なAI SOC像である。
+
+---
+
+---
+
+## 参考
+
+- ARTEX: https://github.com/BaaRai/ARTEX
+- Decepticon: https://github.com/BitterSecurity/Decepticon
+- Google Agentic SOC: https://cloud.google.com/solutions/agentic-soc
+- Google, The dawn of agentic AI in security operations: https://cloud.google.com/blog/products/identity-security/the-dawn-of-agentic-ai-in-security-operations-at-rsac-2025
+- NRIセキュア, AgenticBlue: https://www.nri-secure.co.jp/blog/agenticblue
+- NRIセキュア, AI SOCとは？: https://www.nri-secure.co.jp/blog/ai-soc
+- NRIセキュア, SecurePROtecht: https://www.nri-secure.co.jp/service/mss/secureprotecht
+- CODE BLUE 2026 Agentic SOC報告: https://dev.classmethod.jp/en/articles/codeblue-2026-day1-track2-1620/
+- Splunk MCP Server tools: https://help.splunk.com/en/splunk-cloud-platform/mcp-server-for-splunk-platform/2.1/use-and-manage-mcp-server-tools
+- Splunk Developer Day announcements: https://community.splunk.com/t5/Product-News-Announcements/Splunk-Developer-Day-announcements-AI-agents-MCP-tools/m-p/761316
+
+---
