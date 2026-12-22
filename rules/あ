@@ -1,3 +1,365 @@
+そうだね。MCPや外部ツール連携が大体できているなら、次は AI SOCの制御構造（Control Flow）と知識構造（Knowledge Architecture）の設計に進むべきだと思う。
+
+提示してくれた3層構造には基本的に賛成。ただし、さらに詰めたい部分がある。
+
+1. AI SOCの制御構造
+
+Layer 1：共通オーケストレーション
+
+全SOC業務に共通する実行管理
+
+受付・状態管理・権限制御・承認・停止・例外処理
+
+Layer 2：タスク別ワークフロー
+
+業務ごとの実行順序・分岐・完了条件
+
+アラート調査
+
+検知ルール作成
+
+過検知分析
+
+ログ評価
+
+脅威情報分析
+
+月次レポート
+
+Layer 3：Skill
+
+特定の作業を遂行するための専門知識
+
+Splunk調査
+
+MDE調査
+
+Kerberos分析
+
+SPL作成
+
+CIM確認
+
+IOC評価
+
+MCP・API・Function
+
+実際のデータ取得・処理実行
+
+全層共通の横断機能
+
+Policy Enforcement
+
+Evidence Management
+
+Observability
+
+Version Management
+
+Evaluation
+
+Tenant Isolation
+
+エージェントの裁量は厳密には第4層ではなく、各層でAIに許可する意思決定範囲として定義するのがよい。
+
+2. どこまでAIに自由を与えるか
+
+ここがAI SOC設計の本質的な論点だと思う。
+
+処理	制御主体
+顧客・調査対象の確定	プログラム
+タスクの選択	ルールまたはAI
+業務フローの遷移	プログラム
+Skillの選択	AIまたはワークフロー
+攻撃仮説の立案	AI
+追加ログの選択	AI
+SPL・KQLの生成	AI
+クエリ実行制限	プログラム
+調査終了の提案	AI
+調査終了条件の強制	プログラム
+重大度の判定案	AI
+顧客通知・対応承認	人間または承認済みポリシー
+
+例えば、調査フロー全体を固定してしまうと、従来のSOARに近づいてしまう。
+
+逆に、すべてをAIに任せると、調査結果の再現性や安全性が失われる。
+
+業務の進行は決定的に制御し、その中の調査・推論部分を自律的にするハイブリッド構成がいい。
+
+3. ワークフローの中にAgentic Loopを配置する
+
+アラート調査を例にすると、こういう構造になる。
+
+アラート受付・初期情報取得
+
+トリアージ・調査方針決定
+
+Agentic Loop
+
+AIに裁量を与える調査フェーズ
+
+仮説立案
+
+Skill選択・MCP実行
+
+証拠取得・仮説の再評価
+
+判断に必要な証拠が揃ったか？
+
+No仮説立案に戻る
+
+Yes次工程へ進む
+
+時間・ツール呼び出し回数・コストの上限は外部から強制する。
+
+結論・重大度・通知要否の生成
+
+証拠との整合性検証
+
+承認・確定
+
+保留・エスカレーション
+
+このAgentic Loopが、エージェントとしての主要な価値を発揮する部分。
+
+例えば不審通信の調査では、MDEに最初から問い合わせる必要があるとは限らない。FWやProxyの結果から、その次に何を調べるべきかを決められる。
+
+4. Skillは複数の業務で再利用する
+
+Skillとワークフローを分離する大きなメリットは、再利用性にある。
+
+Skill	アラート調査	検知開発	ログ評価	脅威分析
+SPL生成	○	○	○	○
+CIM評価		○	○	
+MDE端末調査	○	○		○
+ログソース探索	○	○	○	○
+MITRE ATT&CK分析	○	○	○	○
+IOC評価	○			○
+過検知分析	○	○		
+顧客環境情報確認	○	○	○	○
+
+例えば、discover-log-sourcesというSkillを一度整備すれば、アラート対応でも、検知開発でも、ログカバレッジ評価でも利用できる。
+
+業務単位でSkillを作りすぎず、再利用可能な専門能力として分解するのがポイント。
+
+5. ワークフローの記述方法
+
+今の段階ではFoundry固有の実行形式に直接依存させるより、まず概念的な業務フローをYAMLなどで表現できるといい。
+
+例えばアラート対応。
+
+name: alert-investigation
+version: 1.0.0
+input:
+  - alert_id
+  - customer_id
+stages:
+  - id: triage
+    type: agent
+    next: investigate
+  - id: investigate
+    type: agentic_loop
+    skills:
+      - splunk-investigation
+      - mde-investigation
+      - ioc-enrichment
+    limits:
+      max_iterations: 10
+      timeout_seconds: 300
+    next: assess
+  - id: assess
+    type: agent
+    next: validate
+  - id: validate
+    type: validation
+    on_success: approval
+    on_failure: investigate
+  - id: approval
+    type: human_approval
+    next: finalize
+  - id: finalize
+    type: function
+
+これは設計用の独自YAML例であり、そのままFoundryで実行できる公式形式ではない。
+
+重要なのは、以下を明文化できること。
+
+* 入力
+* 処理タイプ
+* 利用可能なSkill
+* 次の工程
+* 分岐条件
+* 停止条件
+* 例外処理
+* 承認ポイント
+
+全体の再調査回数上限などは、共通オーケストレーション側で別途強制する。
+
+6. 共通Stateの設計
+
+ワークフローやSkillよりも先に、ある程度決めておきたいのがこれ。
+
+複数エージェントが連携する場合、自然言語の会話だけで情報を渡すのではなく、構造化した状態を持たせたい。
+
+class SOCState:
+    case_id: str
+    customer_id: str
+    task_type: str
+    current_stage: str
+    entities: list
+    hypotheses: list
+    evidence_ids: list
+    findings: list
+    missing_telemetry: list
+    verdict: str
+    severity: str
+    tool_calls: int
+    iteration_count: int
+    approval_status: str
+    error_status: str
+    workflow_version: str
+    skill_versions: dict
+
+例えばentitiesにはIPアドレス、ホスト名、ユーザー名、ハッシュなどを格納する。
+
+これによって、Splunkを調査したエージェントからMDEを調査するエージェントに引き継ぐ際にも、必要なコンテキストを共有できる。
+
+また、承認待ちや障害からの再開も設計しやすくなる。
+
+7. 証拠台帳と実行ログの違い
+
+この2つは分けた方がいい。
+
+項目	実行ログ（Trace）	証拠台帳（Evidence Ledger）
+目的	AIの動作を追跡する	SOCの判断根拠を保存する
+内容	Tool Call、エラー、実行時間	ログ、検索条件、観測事実
+主な利用者	開発者・運用者	アナリスト・監査担当者
+保存例	Application Insights	DB・オブジェクトストレージ
+
+証拠台帳は例えばこうなる。
+
+{
+  "evidence_id": "EV-001",
+  "case_id": "CASE-001",
+  "source": "splunk",
+  "query_id": "SEARCH-001",
+  "time_range": {
+    "start": "2026-12-23T00:00:00Z",
+    "end": "2026-12-23T01:00:00Z"
+  },
+  "observed_fact": "FWログで許可通信を確認",
+  "result_ref": "evidence/EV-001.json",
+  "limitations": [
+    "通信内容は確認できない"
+  ]
+}
+
+顧客向けのレポートに記載される重要な主張は、こうした証拠IDと紐付ける。
+
+これによって、AIがもっともらしい説明を生成しただけなのか、実際の観測情報に基づいて判断したのかを区別できる。
+
+8. Foundryのどこで実装するのか
+
+実装方法としては大きく2パターン。
+
+Foundryネイティブ
+
+Foundry Workflow
+
+Prompt Agent
+
+Skill・Toolbox
+
+管理機能を活用して、コード量を少なくできる。
+
+独自ハーネス
+
+Foundry Hosted Agent
+
+MAF / LangGraph
+
+Skill・Toolbox
+
+状態管理や実行制御をコードで細かく設計できる。
+
+FoundryのネイティブWorkflowは分岐やエージェント呼び出しなどに対応している。一方、Hosted Agent内で独自のオーケストレーションを行う場合はMicrosoft Agent Frameworkなどを使用する構成になる。現行のWorkflow DesignerではHosted Agentを直接組み込めない点にも注意が必要。Microsoft Learn
+
+Skillについても、Foundryにはバージョン管理されたSkillを登録する機能が用意されている。ただしプレビュー機能なので、本番での採用判断は別途必要。Microsoft Learn
+
+今回のように共通オーケストレーションや証拠台帳を独自に管理するなら、個人的にはHosted Agent＋Microsoft Agent FrameworkまたはLangGraphを有力候補として調べたい。
+
+9. AIが使えない今、作っておきたいGit構成
+
+ai-soc/
+├── orchestration/
+│   ├── state.py
+│   ├── lifecycle.py
+│   └── error_handling.py
+│
+├── workflows/
+│   ├── alert_investigation.yaml
+│   ├── detection_engineering.yaml
+│   ├── log_coverage.yaml
+│   └── threat_intelligence.yaml
+│
+├── skills/
+│   ├── splunk-investigation/
+│   │   └── SKILL.md
+│   ├── mde-investigation/
+│   │   └── SKILL.md
+│   └── detection-engineering/
+│       └── SKILL.md
+│
+├── schemas/
+│   ├── case.json
+│   ├── evidence.json
+│   └── investigation_result.json
+│
+├── policies/
+│   ├── approval.yaml
+│   ├── tool_permissions.yaml
+│   └── execution_limits.yaml
+│
+└── tests/
+
+まだ正式な業務仕様を決めていないなら、すべて実装する必要はない。まずはディレクトリごとの責務とインターフェースを理解するための構成案として扱えばよい。
+
+10. MTGまでに考慮したい論点
+
+設計検討項目
+
+0/10
+
+ワークフローとSkillの責任範囲
+
+エージェントの自律判断範囲
+
+Skillの粒度と再利用性
+
+共通Stateと入出力スキーマ
+
+証拠台帳・ログ・調査結果の管理
+
+Skill選択と動的な追加調査の方法
+
+調査の完了・停止・例外条件
+
+Human-in-the-Loopの配置
+
+Foundryネイティブと独自ハーネスの比較
+
+GitとFoundry間のバージョン管理
+
+今のあなたの状況なら、特に次の3つの理解を優先するのがいいと思う。
+
+* ワークフローとAgentic Loopの組み合わせ方
+* Skillの定義方法・分割方法・読み込み方
+* State・Evidence・Policyの管理方法
+
+MCPがAIの手足だとすれば、今検討しているのはAI SOCの業務遂行能力そのもの。
+
+ここを先に設計しておけば、後からモデルやハーネスが変わっても、自社SOCの業務フローや専門知識をそのまま活用できる。
+
 # AI SOC統合版：既存業務置き換え全体概要
 
 作成日: 2026-12-15  
